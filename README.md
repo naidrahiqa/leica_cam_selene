@@ -118,6 +118,36 @@ shared by every mode, so these three lines cover all of them at once.
 
 ---
 
+## The startup crash guard
+
+`VideoLogLutWorkSpace.getWorkspaceDir()` returned `null` whenever
+`Context.getExternalFilesDir()` did, and `Camera.onCreate` subscribes that chain
+without an `onError` handler. One missing
+`/storage/emulated/0/Android/data/com.android.camera` — which is exactly what the
+platform does when `StorageManagerService.mkdirs()` refuses the app dir — and the
+camera dies on launch. Every mode, not just the VLOG LUT feature:
+
+```
+java.lang.NullPointerException
+    at java.io.File.<init>(File.java:288)
+    at d.m.u.f.c.x.validWorkspaceDir(...)
+    at ...VideoLogLutWorkSpace.<init>
+    at com.android.camera.Camera.registerProtocol(...)   <- Camera.onCreate
+```
+
+Two patches, both where the bad value is produced:
+
+| Target | Change |
+|---|---|
+| `VideoLogLutWorkSpace.getWorkspaceDir()` | external dir `null` -> fall back to internal `filesDir/log_lut/` |
+| `d.m.u.f.c.x.validWorkspaceDir()` | skip `new File(dir)` when `getWorkspaceDir()` returns `null` |
+
+The LUT workspace is app-private anyway, so nothing user-visible moves. The
+second patch is the safety net: any `WorkSpace` subclass with a null dir now
+keeps the process alive instead of feeding a null into `java.io.File`.
+
+---
+
 ## Using it in a ROM
 
 ### 1. Add the repo
@@ -200,14 +230,14 @@ uninstall needed.
 ### Versioning
 
 ```
-version     = 1.4.0        <- human readable
-versionCode = 10400        <- machine read
+version     = 1.4.2        <- human readable
+versionCode = 10402        <- machine read
 formula: MAJOR*10000 + MINOR*100 + PATCH
 ```
 
 Details and the version history: [`docs/VERSIONING.md`](docs/VERSIONING.md).
 
-`versionCode` is an integer rather than the string `1.4.0` on purpose. The
+`versionCode` is an integer rather than the string `1.4.2` on purpose. The
 string does parse in KernelSU Manager, but update detection compares numbers, so
 a string can fail silently when the module is updated later.
 
