@@ -5,6 +5,10 @@
 #   MT6768 has no MFB block. The app still requests hardware MFNR => timeout -110.
 #   This patch forces: hardware MFB OFF, software MFNR ON.
 #
+#   It also removes the startup crash caused by a missing external app dir
+#   (patch_workspace.py): getExternalFilesDir() == null used to reach
+#   new java.io.File(null) and killed the app before any mode could load.
+#
 # PEMAKAIAN
 #   ./patch-night.sh <MiuiCamera.apk> [-o OUTPUT] [--work DIR] [--fast] [--keep]
 #
@@ -24,6 +28,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 APKTOOL="$SCRIPT_DIR/apktool.jar"
 SIGNER="$SCRIPT_DIR/uber-apk-signer.jar"
 PATCHER="$SCRIPT_DIR/patch_night.py"
+WSPATCHER="$SCRIPT_DIR/patch_workspace.py"
 
 usage() { cat <<'EOF'
 patch-night.sh - patch XiaomiCamera (Leica Camera) for selene / MT6768.
@@ -85,6 +90,7 @@ info() { printf '  %s\n' "$*"; }
 [[ -f "$APKTOOL" ]] || die "apktool.jar not found in $SCRIPT_DIR"
 [[ -f "$SIGNER" ]]  || die "uber-apk-signer.jar not found in $SCRIPT_DIR"
 [[ -f "$PATCHER" ]] || die "patch_night.py not found in $SCRIPT_DIR"
+[[ -f "$WSPATCHER" ]] || die "patch_workspace.py not found in $SCRIPT_DIR"
 
 command -v java >/dev/null 2>&1 || die "java not found in PATH"
 INPUT="$(readlink -f "$INPUT")"
@@ -114,9 +120,12 @@ fi
 info "smali files : $(find "$DEC" -name '*.smali' | wc -l)"
 
 # ── 2. patch ─────────────────────────────────────────────────────────────────
-step 2 "Patch MiCameraCompatBaseImpl"
+step 2 "Patch MiCameraCompatBaseImpl + workspace null guard"
 if ! python3 "$PATCHER" "$DEC"; then
   die "patching failed - the APK was NOT built (see the message above)"
+fi
+if ! python3 "$WSPATCHER" "$DEC"; then
+  die "workspace patching failed - the APK was NOT built (see the message above)"
 fi
 
 # ── 3. rebuild ───────────────────────────────────────────────────────────────
@@ -162,6 +171,13 @@ if [[ "$FAST" -eq 0 ]]; then
     die "VERIFICATION FAILED - the patch is not complete in the resulting APK. The OUTPUT file exists but must NOT be used."
   fi
   sed -n '/result:/,$p' "$WORK/verify.log" | sed 's/^/  /'
+
+  if ! python3 "$WSPATCHER" "$VDIR" --check >"$WORK/verify-ws.log" 2>&1; then
+    sed 's/^/    /' "$WORK/verify-ws.log"
+    echo
+    die "VERIFICATION FAILED - the workspace null guard is not complete in the resulting APK. The OUTPUT file exists but must NOT be used."
+  fi
+  sed 's/^/  /' "$WORK/verify-ws.log"
   rm -rf "$VDIR"
   info "all patches verified in the final APK"
 fi
