@@ -199,8 +199,8 @@ Download the release ZIP and install it from KernelSU Manager / Magisk, or from
 a root shell:
 
 ```bash
-adb push Leica-5.0-Beta-8.3-Port-Selene-v1.4.0.zip /data/local/tmp/
-adb shell su -c 'ksud module install /data/local/tmp/Leica-5.0-Beta-8.3-Port-Selene-v1.4.0.zip'
+adb push Leica-5.0-Beta-8.3-Port-Selene-v1.4.2.zip /data/local/tmp/
+adb shell su -c 'ksud module install /data/local/tmp/Leica-5.0-Beta-8.3-Port-Selene-v1.4.2.zip'
 adb reboot
 ```
 
