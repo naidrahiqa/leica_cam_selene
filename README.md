@@ -1,362 +1,291 @@
-# Leica Camera 5.0 for Redmi 10 / Redmi 10 2022 (selene / MT6768)
+# Leica Camera 6.0 (MiuiCamera) — Root Module untuk selene
 
-> **Status: 5.0 is the supported release.** The 6.4 experiment was withdrawn
-> and its release/tag removed. Use v1.4.0; do not install 6.x.
+Modul root untuk memasang **Leica Camera / MiuiCamera** (`com.android.camera`,
+versi `6.0.001240.1`) sebagai aplikasi sistem (`priv-app`) di ROM arm64 yang
+**belum** punya Leica Camera bawaan.
 
-Leica Camera 5.0 (MIUI Leica port), patched so it actually works on the Redmi
-10 / Redmi 10 2022 — including **Night mode**, which previously hung forever.
+Tujuan utama: satu file zip yang bisa dipakai di Magisk, KernelSU, dan APatch,
+dengan installer yang mendeteksi kondisi ROM sebelum menimpa apa pun.
 
-Drop-in vendor blob repo for custom ROMs, in the standard LineageOS layout.
+**Status (Des 2026, selene / Redmi 10, LineageOS 23 / Android 16):**
 
-```
-Photo  1.0X  2.0X           OK   (re-verified 2026-10-24)
-Night  1.0X  2.0X           OK   <- previously produced no file at all
-Portrait · Pro · Documents  OK   (re-verified 2026-10-24)
-50MP · Panorama · Long exposure · Sticker avatars   OK
-Video · Slow motion · Time-lapse · Director mode   OK
-Movie effects               OK   (records .mp4 directly)
-─────────────────────────────────────────────────────────
-0.6X Photo/Night/Video      OK with a fixed kernel - see 0.6X below
-```
+- aplikasi terbuka dan preview jalan;
+- jepret foto **tidak lagi reboot**, JPG tersimpan (86 KB dan 158 KB terbukti);
+- proses **bisa crash setelah menyimpan** karena algoritma MIA vendor tidak
+  cocok dengan APK 6.0 — lihat bagian 7 dan 8;
+- **mode video belum berfungsi** di 6.0.
 
-### 0.6X ultra-wide
-
-Earlier releases shipped with the label "0.6X hangs the camera" and the
-assumption that the Redmi 10 has no ultra-wide sensor. That assumption was
-**wrong**: the device has an **IMX355 ultra-wide** (Sunny variant,
-`persist.vendor.camera.ultra=sunny_imx355_ultra_i`). The preview freeze
-happened because the kernel side was missing, not the phone:
-
-- the EsTehAnget 4.19 kernel trees carried no IMX355 imgsensor drivers
-  (`camera_project/selene/imx355_{sunny,aac}_ultra_mipi_raw` absent), and
-- `selene_defconfig` did not list the sensor names,
-
-so the HAL only ever registered 5 cameras and the app's 0.6X button
-selected a nonexistent camera path.
-
-On a kernel built from the fixed tree, the driver probes
-(`IMX355_SUNNY ... vendor_id=104`, sensor id `0x356`) and the HAL reports
-**6 cameras** with camera 2 as ultra-wide (role 21). Verified end-to-end on
-hardware (2026-10-24): Photo, Night, and Video all capture and save files at
-0.6X (`IMG_20261024_061512.jpg`, `IMG_20261024_061644.jpg`,
-`VID_20261024_061850.mp4`) with `-110 = 0` and `onCameraAbnormal = 0`. v1.4.1
-is the tagged release carrying this.
-
-On kernels **without** the IMX355 fix, 0.6X still freezes: use **1.0X or
-2.0X**, force-stop the camera to recover. Every core mode was re-tested on
-2026-10-24 with `-110 = 0` and `onCameraAbnormal = 0`.
-
-### Documents mode and MiuiExtraPhoto
-
-Documents is a capture + handoff pipeline, not a standalone editor. The camera
-saves `DOCUMENT_PICTURE_*` and sends it to `com.miui.extraphoto` for auto-crop
-and perspective correction. That is why this module bundles **MiuiExtraPhoto**
-and its 39 arm64 libraries. Removing them still lets Documents take the photo,
-but the correction step will not open.
-
-### Video frame rate
-
-The selene camera HAL exposes `aeAvailableTargetFpsRanges` only up to **30fps**
-(10/15/20/30). There is no 1080p60 or 720p60 stream to select. The 60fps strings
-inside the APK are generic Xiaomi camera code for other devices; they do not
-make the sensor/HAL support it. Forcing MediaTek `smvrMode` is not a real 60fps
-fix and can break audio or stability.
+Untuk pemakaian sehari-hari di selene, pakai modul **5.0 v1.4.2** (id
+`xiaomicamera`) yang foto dan video-nya jalan. Modul 6.0 ini id-nya
+`leica_camera_portable`, jadi bisa dipasang/dilepas tanpa menimpa modul 5.0
+(walau keduanya tetap tidak bisa aktif bersamaan).
 
 ---
 
-## The problem
+## Isi paket
 
-The Redmi 10 2022 (`selene`, SoC **MT6768 / MT6769H**) has **no MFB block at all**:
-
-```
-MFB M4U ports          : 0
-                         (mt6779 = 5, mt6873/6853/6781/6833/6885 = 16)
-MFB events in IRQ      : 0
-MFB driver / clock / node : absent
-```
-
-The camera app still asks for hardware MFNR in Night mode and at 1.0X zoom.
-The HAL then waits for an MFB that will never finish:
-
-```
-wait task result failed:-110        <- ETIMEDOUT
-onCameraAbnormal: 2
-(no file in DCIM)
-```
-
-2.0X happened to work only because the app does not request MFNR at that zoom.
-
-This is **not** a kernel bug, a module bug, or a ROM bug. The block genuinely
-does not exist in the silicon. The only thing that can be changed is whether
-the request is made.
-
----
-
-## The fix
-
-Force it at the **tag-writing layer** —
-`com/android/camera2/compat/MiCameraCompatBaseImpl` — one line per method:
-
-| Method | Forced | Meaning |
-|---|---|---|
-| `applyMfnr` | `const/4 p2, 0x0` | hardware MFNR (MFB) **off** |
-| `applySwMfnr` | `const/4 p2, 0x1` | software MFNR **on** |
-| `applySuperNightMfnr` | `const/4 p2, 0x0` | super-night MFB **off** |
-
-Night mode then uses the software-MFNR pipeline — the exact path that already
-worked for regular photos.
-
-### Why that location
-
-The first attempt patched `d/c/b/a5.smali` (a call site found by decompiling).
-It **did nothing**: the APK signed, installed, and looked fine, but the log kept
-reporting `applyMfnrEnable: true`, because the runtime path goes through
-`d/c/b/k4.smali` (`CAM_CaptureRequestBuilder`) instead.
-
-Fixing 30+ call sites one by one is also brittle. A single tag-writing point is
-shared by every mode, so these three lines cover all of them at once.
-
----
-
-## The startup crash guard
-
-`VideoLogLutWorkSpace.getWorkspaceDir()` returned `null` whenever
-`Context.getExternalFilesDir()` did, and `Camera.onCreate` subscribes that chain
-without an `onError` handler. One missing
-`/storage/emulated/0/Android/data/com.android.camera` — which is exactly what the
-platform does when `StorageManagerService.mkdirs()` refuses the app dir — and the
-camera dies on launch. Every mode, not just the VLOG LUT feature:
-
-```
-java.lang.NullPointerException
-    at java.io.File.<init>(File.java:288)
-    at d.m.u.f.c.x.validWorkspaceDir(...)
-    at ...VideoLogLutWorkSpace.<init>
-    at com.android.camera.Camera.registerProtocol(...)   <- Camera.onCreate
-```
-
-Two patches, both where the bad value is produced:
-
-| Target | Change |
+| Bagian | Keterangan |
 |---|---|
-| `VideoLogLutWorkSpace.getWorkspaceDir()` | external dir `null` -> fall back to internal `filesDir/log_lut/` |
-| `d.m.u.f.c.x.validWorkspaceDir()` | skip `new File(dir)` when `getWorkspaceDir()` returns `null` |
-
-The LUT workspace is app-private anyway, so nothing user-visible moves. The
-second patch is the safety net: any `WorkSpace` subclass with a null dir now
-keeps the process alive instead of feeding a null into `java.io.File`.
-
----
-
-## Using it in a ROM
-
-### 1. Add the repo
-
-```json
-{
-  "name": "Leica Camera for selene",
-  "url": "https://github.com/naidrahiqa/leica_cam_selene",
-  "branch": "main"
-}
-```
-
-### 2. Inherit from `device.mk`
-
-```make
-$(call inherit-product, vendor/xiaomi/leica_camera/config.mk)
-```
-
-### 3. SELinux
-
-`sepolicy/leica-camera.te` has to be picked up from `BoardConfig.mk`:
-
-```make
-BOARD_VENDOR_SEPOLICY_DIRS += \
-    vendor/xiaomi/leica_camera/sepolicy
-```
-
-That file is **not verified on device** and is deliberately minimal. If the
-build fails with `neverallow` or duplicate-declaration errors, delete it first —
-the MediaTek vendor policy is very likely already sufficient. See
-`sepolicy/leica-camera.te` for the full caveats.
-
-### That's it
-
-`config.mk` handles the packages, the native libraries, the priv-app allowlist,
-the hidden-API whitelist and the camera properties.
-
-Verified against
-[`selene-aosp/android_device_xiaomi_selene`](https://github.com/selene-aosp/android_device_xiaomi_selene),
-branch `lineage-23.2` (Android 16).
+| `apk/MiuiCamera.apk` | APK 6.0 terpatch MFNR, di-*re-sign* dengan AOSP platform test key (tidak disimpan di git) |
+| `lib/arm64/*.so` | Native lib yang dimuat APK: algoup & mianode lineage-23.2, gui shim, dll |
+| `hal/libmtkcam_hwnode.so` | Library HAL kamera MediaTek (opsional, **khusus perangkat**) |
+| `system/priv-app/...` | APK + lib tujuan (dibuat saat install) |
+| `system/etc/permissions/privapp-permissions-com.android.camera.xml` | Allowlist izin privileged untuk `com.android.camera` |
+| `customize.sh` | Installer: deteksi root manager, mount module, konflik kamera, pemilihan path |
+| `service.sh` | Setelah boot: grant permission, appops, battery whitelist, hidden-API policy |
+| `uninstall.sh` | Bersihkan setting global dan data aplikasi saat modul dihapus |
+| `config.prop` | Opsi installer (bisa juga lewat `/sdcard/leica-camera.conf`) |
 
 ---
 
-## Using it as a Magisk/KernelSU module
+## Rilis
 
-### Install the flashable module
+| Rilis | Modul id | Package APK | Status |
+|---|---|---|---|
+| `v6.0.001240.1-selene` | `leica_camera_portable` | `com.android.camera` | Eksperimen: foto tersimpan, sesekali crash, video belum |
+| `v1.4.2` (Leica 5.0) | `xiaomicamera` | `com.android.camera` | Stabil: foto + video |
 
-Download the release ZIP and install it from KernelSU Manager / Magisk, or from
-a root shell:
-
-```bash
-adb push Leica-5.0-Beta-8.3-Port-Selene-v1.4.2.zip /data/local/tmp/
-adb shell su -c 'ksud module install /data/local/tmp/Leica-5.0-Beta-8.3-Port-Selene-v1.4.2.zip'
-adb reboot
-```
-
-Do **not** use `adb install`: `com.android.camera` is a privileged system app,
-so the APK has to be mounted as a module. Replacing it directly with
-`adb install` will fail with a signature/permission error.
-
-### Rebuild the APK from source
-
-The patched APK can also replace the one in the Leica module:
-
-```bash
-tools/fetch-tools.sh
-tools/patch-night.sh <unpatched-MiuiCamera.apk>
-```
-
-```
-adb push MiuiCamera-patched.apk /data/local/tmp/
-adb shell su -c 'cp /data/local/tmp/MiuiCamera-patched.apk \
-  /data/adb/modules/xiaomicamera/system/priv-app/MiuiCamera/MiuiCamera.apk'
-adb shell su -c reboot
-```
-
-A signature change on a system package is accepted by PackageManager — no
-uninstall needed.
-
-### Versioning
-
-```
-version     = 1.4.2        <- human readable
-versionCode = 10402        <- machine read
-formula: MAJOR*10000 + MINOR*100 + PATCH
-```
-
-Details and the version history: [`docs/VERSIONING.md`](docs/VERSIONING.md).
-
-`versionCode` is an integer rather than the string `1.4.2` on purpose. The
-string does parse in KernelSU Manager, but update detection compares numbers, so
-a string can fail silently when the module is updated later.
+Unduh zip dari halaman **Releases** repo ini. Rilis 6.0 ditandai *pre-release*
+karena keterbatasan di atas; rilis 5.0 v1.4.2 adalah pilihan yang disarankan
+untuk selene. Jangan pasang kedua modul sekaligus — paket Android-nya sama.
 
 ---
 
-## Modes that need manual steps
+---
 
-These are not part of the automated pass/fail set:
+## Syarat
 
-| Mode | Status |
-|---|---|
-| **Clone** | The mode opens and its Photo/Video/Freeze selector works, but the capture session then locks portrait with "Cloning only works in landscape mode". `user_rotation` cannot override it (the activity pins orientation), so the capture needs the phone physically held landscape. Constraint verified 2026-10-24; not file-verified. |
-| **Movie effects** | Records `.mp4` directly with one shutter press (`VID_20261024_063716.mp4`, 19 MB, `-110 = 0`) - the earlier "manual save step" note no longer applies to this build. |
-| **VLOG** | Requires landscape orientation; template must be selected before recording. Not verified over adb. |
-| **Short film** | Records template segments and saves a **draft** (`VPWorkspaceActivity`); it is not a gallery mp4 until exported. |
-| **Panorama** | Needs the 17.25 MB plugin on first use. After download, a `PANO_*.jpg` was captured and saved. |
+- Android 10+ (`minSdk 29`), **arm64-v8a** (APK hanya berisi `arm64-v8a`).
+- Root manager: **Magisk**, **KernelSU**, atau **APatch**.
+- ROM **tidak** sudah membawa Leica Camera / MiuiCamera.
+- Ruang penyimpanan ± 300 MB saat install (APK 125 MB + ekstraksi).
 
-These are workflow limitations, not proof that the camera pipeline is broken.
-Test them manually if you need those exact modes.
+Installer akan **berhenti** (abort) bila:
+
+- ROM sudah punya kamera Leica (`resources.arsc` mengandung branding Leica),
+  kecuali `FORCE_INSTALL=1`.
+- `com.android.camera` terpasang sebagai aplikasi user di `/data/app`
+  (harus di-uninstall dulu karena beda tanda tangan).
+- Ada modul root lain yang sudah me-mount `com.android.camera` atau
+  `libmtkcam_hwnode.so`, kecuali `FORCE_INSTALL=1`.
+- ABI bukan arm64 / SDK < 29.
 
 ---
 
-## ⚠️ Before using this on a different chipset
+## Instalasi
 
-**Read this. It matters.**
+1. Salin zip hasil build ke perangkat.
+2. Buka aplikasi root manager:
+   - **Magisk** → Modules → *Install from storage*.
+   - **KernelSU** → Modules → *Install*.
+   - **APatch** → Modules → *Install*.
+3. Reboot.
+4. Buka aplikasi **Camera** (ikon Leica/MiuiCamera).
 
-The patch **disables hardware MFNR**. That is correct for MT6768/MT6769, but it
-**degrades quality** on chipsets that do have MFB hardware:
+Log installer: `/data/adb/leica_camera/install.log`
+Log service: `/data/adb/leica_camera/service.log`
 
-| Chipset | M4U ports | Effect of the patch |
-|---|---|---|
-| MT6768 / MT6769 (selene) | **0** | correct target |
-| MT6779 | 5 | quality loss |
-| MT6873 / MT6853 / MT6781 / MT6833 / MT6885 | 16 | quality loss |
+### Deteksi yang dilakukan installer
 
-Check first:
+- Root manager & versi (Magisk / KernelSU / APatch).
+- Backend mount (`overlayfs` vs magic mount) dan modul bantuan mount
+  (mountify, meta-overlayfs, dsb.).
+- Modul lain yang sudah menyediakan paket `com.android.camera`.
+- Modul lain yang sudah me-mount `libmtkcam_hwnode.so`.
+- Paket `com.android.camera` yang sudah ada (`pm path`, lalu scan
+  `/system`, `/system_ext`, `/product`, `/my_product`, `/odm`).
+- Apakah APK kamera yang ada adalah build Leica (abort) atau bukan (boleh
+  diganti sesuai `REPLACE_EXISTING`).
 
-```bash
-su -c 'cat /proc/mfb/port 2>/dev/null || echo NO_MFB_BLOCK'
+Saat menimpa APK sistem yang sudah ada, modul memakai penanda `.replace` pada
+direktori lamanya supaya APK stok benar-benar hilang dan tidak bentrok.
+
+---
+
+## Konfigurasi
+
+Edit `config.prop` **sebelum** install, atau buat `/sdcard/leica-camera.conf`
+(nilai di sini menang):
+
+```sh
+FORCE_INSTALL=0      # 1 = tetap install walau sudah ada Leica Camera
+REPLACE_EXISTING=1   # 1 = ganti com.android.camera non-Leica
+INSTALL_HAL=0        # 1 = mount libmtkcam_hwnode.so (BERISIKO)
+GRANT_PERMISSIONS=1  # 1 = grant permission & appops setelah boot
+HIDDEN_API_POLICY=1  # 1 = matikan pembatasan hidden API secara global
+KEEP_USER_DATA=0     # 1 = simpan data aplikasi saat uninstall
 ```
 
-`NO_MFB_BLOCK` -> this patch is right. A list of ports -> do not use it, keep
-the ROM's stock camera.
+Ubah nilai lalu install ulang modul.
 
 ---
 
-## Layout
+## Catatan penting
+
+### 1. APK sudah di-re-sign
+
+APK asli bertanda tangan sertifikat MIUI Xiaomi **tapi rusak** (checksum
+`AndroidManifest.xml` tidak cocok, APK Signature v3 gagal verifikasi). Karena
+itu APK harus ditandatangani ulang. Build ini memakai **AOSP platform test
+key** agar izin bertipe `signature` masih bisa diberikan di ROM yang dibangun
+dengan test key (GSI/custom ROM). Di ROM dengan platform key sendiri, izin
+tersebut tidak diberikan, tetapi izin `signature|privileged` tetap diberikan
+lewat allowlist priv-app.
+
+Konsekuensi: aplikasi tidak bisa di-update dari sumber resmi Xiaomi, dan
+signature-nya berbeda dari ROM stok.
+
+### 2. Bentrok paket `com.android.camera`
+
+Kalau ROM sudah punya paket dengan nama itu (walau bukan Leica), modul akan
+menggantinya (default) atau berhenti. Kalau terpasang sebagai aplikasi user,
+uninstall dulu — Android menolak update lintas tanda tangan.
+
+### 2b. Metamodule NoMount / metamount
+
+Beberapa ROM memakai metamodule mount (mis. **NoMount**, mountify,
+meta-overlayfs) yang menggantikan mount bawaan KernelSU/Magisk. Installer
+mendeteksinya dan mencantumkannya di banner `Mount:`.
+
+NoMount punya **safe mode** (`/data/adb/nomount/disable`). Selama flag itu ada,
+NoMount melewati semua modul, jadi modul ini akan ter-install tapi tidak
+muncul di `/system` setelah reboot. Modul menyertakan `post-fs-data.sh` yang
+memuat dirinya sendiri lewat loader NoMount sebelum PackageManager memindai
+`/system`, sehingga tetap aktif tanpa perlu mengubah setting global NoMount.
+Kalau Anda memang ingin NoMount aktif untuk semua modul, hapus flag tersebut
+(atau lewat WebUI NoMount) lalu reboot.
+
+### 3. `libmtkcam_hwnode.so` sangat spesifik perangkat
+
+File `.so` yang disertakan adalah node HAL kamera MediaTek lengkap
+(`libmtkcam_*`, `libcameracustom.so`, `libion_mtk.so`,
+`android.hardware.camera.device@3.2.so`). Ia **bukan** patch generik.
+Memasangnya di perangkat/ROM lain bisa membuat kamera gagal atau bootloop.
+Karena itu `INSTALL_HAL=0` secara default. Jika diaktifkan, installer
+menyalin file stok ke `/data/adb/leica_camera/backup/` lebih dulu.
+
+### 4. Hidden API
+
+Kode MIUI melakukan refleksi ke API privat Android. Di ROM non-MIUI, kebijakan
+hidden API default membuat refleksi gagal dan aplikasi bisa crash sebelum UI
+kamera muncul. `service.sh` menyetel `hidden_api_policy=1` secara global
+(berlaku untuk semua aplikasi). Ini trade-off keamanan; matikan lewat
+`HIDDEN_API_POLICY=0` bila tidak diperlukan.
+
+### 5. Profil perangkat
+
+Analisis dex menunjukkan APK ini mencoba memuat profil perangkat `"marble"`
+(Xiaomi 15 Ultra) secara hardcoded, tetapi hash string tersebut tidak ada di
+tabel decode internal, sehingga `Class.forName` gagal dan aplikasi memakai
+profil generik `device_common`. Artinya APK ini relatif netral terhadap
+perangkat — tetapi juga berarti fitur eksklusif perangkat tertentu tidak akan
+aktif.
+
+---
+
+### 6. Patch MFNR wajib untuk MT6768 (selene)
+
+MT6768 tidak punya blok **MFB** sama sekali. Aplikasi tetap meminta hardware
+MFNR, HAL menunggu MFB yang tidak pernah selesai, lalu **kernel panic (reboot)**
+saat foto diambil. Patch memaksa nilai di `MiCameraCompatBaseImpl`:
 
 ```
-Android.bp                      android_app_import definitions
-Android.mk
-config.mk                       PRODUCT_PACKAGES / COPY_FILES / properties
-.gitattributes                  Git LFS tracking
-
-proprietary/system/
-  priv-app/MiuiCameraLeica/     patched APK + lib/arm64 (8 .so)
-  priv-app/MiuiExtraPhoto/      APK + lib/arm64 (39 .so)
-  priv-app/MiuiScanner/         APK (optional, ~20 MB)
-  etc/permissions/              priv-app allowlist
-  etc/sysconfig/                hidden API whitelist
-  sceneDetection.xml            (repo root: proprietary/sceneDetection.xml)
-
-sepolicy/
-  leica-camera.te               minimal, NOT verified on device
-  leica-camera.rule.orig        original KernelSU-format rules
-
-tools/
-  fetch-tools.sh                download apktool + uber-apk-signer
-  patch-night.sh                decode -> patch -> build -> sign -> verify
-  patch_night.py                smali patcher + verifier (--check is read-only)
-  test_modes_p1.py              camera mode test harness, supports resume
-
-docs/
-  VERSIONING.md                 module version scheme
-  module.prop.example           module.prop template
+applyMfnr           -> false   (hardware MFB mati)
+applySwMfnr         -> true    (software MFNR nyala)
+applySuperNightMfnr -> false   (super-night MFB mati)
 ```
 
-Total about **326 MB**, of which the camera APK is 169 MB.
+APK di `module/apk/MiuiCamera.apk` **sudah** berisi patch ini. Untuk APK sumber
+baru, jalankan:
+
+```sh
+./tools/fetch-tools.sh
+./tools/patch-night.sh MiuiCamera.apk
+cp MiuiCamera-selene.apk module/apk/MiuiCamera.apk
+```
+
+### 7. Dua modul, dua id
+
+| Modul | id | Package APK | Status di selene |
+|---|---|---|---|
+| 6.0 (repo ini) | `leica_camera_portable` | `com.android.camera` | Eksperimen: foto tersimpan, video belum |
+| 5.0 v1.4.2 | `xiaomicamera` | `com.android.camera` | Stabil: foto + video jalan |
+
+Keduanya memakai package Android yang sama, jadi **hanya satu yang bisa aktif**
+dalam satu waktu. Id modul dibuat berbeda supaya bisa dipasang/dilepas tanpa
+saling menimpa dan mudah dibedakan di root manager.
+
+### 8. Kenapa video belum jalan di 6.0
+
+APK 6.0 memakai arsitektur algoritma HyperOS: `libmialgoengine.so` +
+`libmialgoengine2.so` + service HIDL `vendor.xiaomi.hardware.campostproc@1.0`.
+Vendor selene masih MIUI 14 (`V14.0.7.0`), yang menjalankan post-processing
+**in-process** lewat `libmialgoengine` lama dan tidak punya service tersebut.
+
+Yang terjadi:
+
+- engine lama dipakai → `MiaFrame` beda layout → crash di
+  `VendorMetadataParser::allocateCopyMetadata` **setelah** foto tersimpan;
+- engine baru butuh service `campostproc` yang tidak ada → init gagal.
+
+Karena jalur video juga melewati MIA, video ikut gagal. Solusi tuntas butuh
+vendor HyperOS, bukan sekadar modul.
 
 ---
 
-## Reproducibility
+## Keterbatasan / ekspektasi
 
-`patch-night.sh` fails loudly rather than silently producing a broken APK. That
-matters, because the first patch attempt exited `0`, produced a perfectly valid
-APK, and did not work at all — without a verification step that would have been
-hours lost.
-
-| Test | Result |
-|---|---|
-| Patch from scratch, compared against the APK in use | `classes*.dex`, `resources.arsc`, `AndroidManifest.xml` **byte-identical** |
-| Patch 3× on the same tree | idempotent, no duplicated instructions |
-| `--check` on an unpatched APK | exits 1, names the actual first instruction |
-| Tree without `MiCameraCompatBaseImpl.smali` | exits 1, nothing written |
-| Method renamed (different APK version) | exits 1, nothing written |
-
-`patch_night.py --check` **writes nothing at all**. A verifier that can repair
-its own target is not a verification.
-
-### Pitfalls already handled
-
-1. Contents of a `.annotation` block (`ignore = false`) are not instructions.
-   Mis-detecting them drops the `const/4` inside the annotation and smali fails
-   with `missing END_ANNOTATION_DIRECTIVE`.
-2. Idempotency must be checked against the **first instruction**, not the line
-   before it (which is blank). Getting this wrong makes the second patch stack
-   duplicates.
-3. `ls dir/*.jpg | wc -l` returns 0 when the glob does not expand, which turns a
-   file-count delta into a fake negative number (`photos+-632`).
-4. The shutter button in sub-panels has **no `resource-id`**, only
-   `content-desc='Shutter button'`.
+- Ini **port**, bukan kamera resmi untuk ROM Anda. Fitur yang bergantung pada
+  framework MIUI, HAL Xiaomi, galeri MIUI, atau algoritma vendor tertentu bisa
+  tidak berfungsi.
+- Status runtime di selene (Des 2026, LineageOS 23 / Android 16, vendor MIUI 14):
+  - aplikasi terbuka, preview jalan, izin kamera normal;
+  - jepret foto **tidak reboot** dan file JPG tersimpan;
+  - proses bisa crash setelah menyimpan (lihat bagian 8);
+  - **mode video belum berfungsi**.
+- Jangan gunakan di ROM yang sudah punya Leica Camera — tidak ada gunanya dan
+  berisiko konflik.
 
 ---
 
-## Credits
+## Build
 
-Leica Camera 5.0 Universal module by
-**HolyBear0610, Sevtinge, Sipollo, lostark13, itzdfplayer, Troj80**.
+Repo tidak menyimpan APK (± 125 MB). Untuk membangun zip dari source:
 
-Licensed under Apache-2.0 (see `LICENSE`). The scripts in this repository are
-the work of the contributors. Leica Camera itself is third-party work and
-remains under its own licence.
+```sh
+# 1. APK 6.0 asli -> patch MFNR -> sign platform key
+./tools/fetch-tools.sh                    # unduh apktool
+./tools/patch-night.sh MiuiCamera.apk     # decode, patch, rebuild, sign, verify
+mkdir -p module/apk
+cp MiuiCamera-selene.apk module/apk/MiuiCamera.apk
+
+# 2. bungkus zip modul
+./build.sh
+```
+
+`build.sh` memakai `module/apk/MiuiCamera.apk` bila sudah ada dan tanda
+tangannya valid. Opsi:
+
+```sh
+./build.sh --no-hal        # tanpa payload libmtkcam_hwnode.so
+./build.sh --force-resign  # paksa tanda tangan ulang dari APK sumber
+```
+
+Output: `out/leica_camera_portable-6.0.001240.1.zip` (+ `.sha256`).
+
+Build membutuhkan `java`, `zipalign`, `apksigner`, `python3`, dan `openssl`.
+Kunci penandatangan disimpan di `keys/` (tidak ikut di-zip): AOSP platform test
+key diunduh sekali; jika gagal, build membuat kunci lokal dan memberi
+peringatan. `patch-night.sh` juga mengunduh kunci yang sama bila `keys/` kosong.
+
+---
+
+## Uninstall
+
+Hapus modul dari aplikasi root manager, lalu reboot. `uninstall.sh` akan:
+
+- menghapus setting `hidden_api_policy` global,
+- menghapus data aplikasi `com.android.camera` (kecuali `KEEP_USER_DATA=1`),
+- membiarkan log dan backup HAL di `/data/adb/leica_camera/`.
+
+APK sistem akan hilang setelah mount modul dilepas dan reboot.

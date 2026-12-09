@@ -1,0 +1,50 @@
+#!/sbin/sh
+#
+# Magisk / KernelSU / APatch module installer entry point.
+# KernelSU and APatch have their own installers that understand the Magisk
+# module format and will invoke customize.sh directly; this script is the
+# Magisk path and also acts as a fallback for Magisk-compatible managers.
+
+#################
+# Initialization
+#################
+
+umask 022
+
+ui_print() { echo "$1"; }
+
+require_compatible_manager() {
+    ui_print "***************************************************"
+    ui_print " Could not find a compatible root manager."
+    ui_print " Install this zip through the Magisk, KernelSU"
+    ui_print " or APatch app, not from recovery/TWRP."
+    ui_print "***************************************************"
+    exit 1
+}
+
+#########################
+# Load util_functions.sh
+#########################
+
+OUTFD=$2
+ZIPFILE=$3
+
+mount /data 2>/dev/null
+
+if [ -f /data/adb/magisk/util_functions.sh ]; then
+    . /data/adb/magisk/util_functions.sh
+    [ "${MAGISK_VER_CODE:-0}" -ge 20400 ] || require_compatible_manager
+    install_module
+    exit 0
+fi
+
+# Some Magisk forks keep the same helpers under a different path.
+for f in /data/adb/ksu/util_functions.sh /data/adb/ap/util_functions.sh; do
+    if [ -f "$f" ]; then
+        . "$f"
+        install_module
+        exit 0
+    fi
+done
+
+require_compatible_manager

@@ -1,0 +1,35 @@
+# Leica Camera portable module - user configuration
+#
+# This file is sourced by customize.sh as a shell script.
+# You can also put the same keys in /sdcard/leica-camera.conf, which takes
+# precedence over this file.
+#
+# Reinstall the module after changing anything here.
+
+# 1 = install even when the ROM already ships a Leica camera.
+#     By default the installer refuses, because port/mod ROMs already work.
+FORCE_INSTALL=0
+
+# 1 = replace an existing non-Leica com.android.camera package.
+# 0 = abort when such a package exists.
+REPLACE_EXISTING=1
+
+# 1 = also mount libmtkcam_hwnode.so over the vendor HAL.
+#
+# WARNING: the bundled library is built for one specific MediaTek
+# platform/ROM. Mounting it on a different device can break the camera or
+# prevent boot. Keep this at 0 unless you know the vendor build matches.
+# The installer backs up the stock file to /data/adb/leica_camera/backup/.
+INSTALL_HAL=0
+
+# 1 = grant runtime permissions, special appops and battery whitelisting
+#     after boot (service.sh).
+GRANT_PERMISSIONS=1
+
+# 1 = set "hidden_api_policy" globally so the MIUI framework reflection used
+#     by this camera works on non-MIUI ROMs. This weakens hidden-API
+#     restrictions system-wide; set to 0 if you prefer to patch the ROM.
+HIDDEN_API_POLICY=1
+
+# 1 = keep camera settings/photos metadata when the module is uninstalled.
+KEEP_USER_DATA=0

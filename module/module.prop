@@ -1,0 +1,6 @@
+id=leica_camera_portable
+name=Leica Cam 6.0 Selene (experimental)
+version=6.0.001240.1
+versionCode=600012401
+author=naidra
+description=Leica/MiuiCamera 6.0.001240.1 as a privileged system app. Patched MFNR so MT6768 does not reboot on capture; JPEG saves but the process may crash after it and video does not work on MIUI 14 vendor. Module id differs from the stable 5.0 module (xiaomicamera).

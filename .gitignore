@@ -1,36 +1,13 @@
-# ── tooling downloaded on demand, not stored ──
-tools/*.jar
+# Build output, local signing keys, downloaded tooling.
+/out/
+/build/
+/keys/
 
-# ── scratch output ──
-build/
-work/
-*.log
+# The APK and tool jars are large binaries; keep them out of git.
+*.apk
+/tools/apktool.jar
+/tools/apktool.jar.*
 
-# ── python ──
+# Python bytecode
 __pycache__/
 *.pyc
-
-# ── editor / OS ──
-.DS_Store
-*.swp
-*~
-.idea/
-.vscode/
-
-# ── agent / assistant config: never commit these ──
-# These describe how an AI assistant behaves in a local checkout. They are
-# personal tooling, not part of the project, and must not be published.
-.opencode/
-.claude/
-.aider*
-.cursor/
-.cursorrules
-AGENTS.md
-CLAUDE.md
-GEMINI.md
-copilot-instructions.md
-skills/
-.skill/
-SKILL.md
-mcp.json
-.mcp.json
